@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Order Matching Engine — Live Desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0B0F17;
+    --panel: #131A26;
+    --panel-border: #232C3D;
+    --text: #E7EAF0;
+    --text-muted: #7C879C;
+    --accent: #E3A542;
+    --buy: #37B78F;
+    --sell: #E0555C;
+    --buy-bg: rgba(55, 183, 143, 0.10);
+    --sell-bg: rgba(224, 85, 92, 0.10);
+    --font-ui: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    --font-num: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    min-height: 100vh;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 18px 28px;
+    border-bottom: 1px solid var(--panel-border);
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+
+  header h1 {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 0;
+    letter-spacing: -0.01em;
+  }
+
+  header h1 span { color: var(--text-muted); font-weight: 400; }
+
+  .header-controls { display: flex; align-items: center; gap: 18px; }
+
+  select {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-family: var(--font-num);
+    font-size: 14px;
+  }
+
+  .status { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sell); transition: background 0.2s; }
+  .dot.live { background: var(--buy); }
+
+  main {
+    display: grid;
+    grid-template-columns: 320px 1fr 340px;
+    gap: 1px;
+    background: var(--panel-border);
+  }
+
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+  }
+
+  section {
+    background: var(--bg);
+    padding: 22px 24px;
+  }
+
+  h2 {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-muted);
+    margin: 0 0 16px 0;
+    text-transform: lowercase;
+  }
+
+  label {
+    display: block;
+    font-size: 13px;
+    color: var(--text-muted);
+    margin: 14px 0 6px 0;
+  }
+
+  input[type="number"] {
+    width: 100%;
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    color: var(--text);
+    padding: 9px 10px;
+    border-radius: 6px;
+    font-family: var(--font-num);
+    font-size: 14px;
+  }
+
+  input[type="number"]:disabled { opacity: 0.35; }
+
+  .side-toggle { display: flex; gap: 8px; margin-top: 6px; }
+  .side-toggle button {
+    flex: 1;
+    padding: 9px 0;
+    border-radius: 6px;
+    border: 1px solid var(--panel-border);
+    background: var(--panel);
+    color: var(--text-muted);
+    font-family: var(--font-ui);
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .side-toggle button.active[data-side="BUY"] { background: var(--buy-bg); border-color: var(--buy); color: var(--buy); }
+  .side-toggle button.active[data-side="SELL"] { background: var(--sell-bg); border-color: var(--sell); color: var(--sell); }
+
+  .type-toggle { display: flex; gap: 8px; margin-top: 6px; }
+  .type-toggle button {
+    flex: 1;
+    padding: 7px 0;
+    border-radius: 6px;
+    border: 1px solid var(--panel-border);
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .type-toggle button.active { border-color: var(--accent); color: var(--accent); }
+
+  .submit-btn {
+    width: 100%;
+    margin-top: 20px;
+    padding: 11px 0;
+    border-radius: 6px;
+    border: none;
+    background: var(--accent);
+    color: #1A1204;
+    font-family: var(--font-ui);
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .submit-btn:hover { filter: brightness(1.08); }
+  .submit-btn:disabled { opacity: 0.5; cursor: default; }
+
+  .form-msg { margin-top: 10px; font-size: 12.5px; color: var(--text-muted); min-height: 16px; }
+
+  table { width: 100%; border-collapse: collapse; font-family: var(--font-num); font-size: 13px; }
+  th { text-align: left; font-weight: 500; color: var(--text-muted); font-size: 12px; padding-bottom: 8px; }
+  th.num, td.num { text-align: right; }
+  td { padding: 6px 0; border-top: 1px solid var(--panel-border); }
+  tr.flash td { animation: flash 900ms ease-out; }
+  @keyframes flash { from { background: rgba(227, 165, 66, 0.18); } to { background: transparent; } }
+
+  .side-badge { font-family: var(--font-num); font-size: 12px; padding: 1px 6px; border-radius: 4px; }
+  .side-badge.BUY { color: var(--buy); background: var(--buy-bg); }
+  .side-badge.SELL { color: var(--sell); background: var(--sell-bg); }
+
+  .status-pill { font-size: 11.5px; padding: 2px 7px; border-radius: 10px; color: var(--text-muted); background: var(--panel); border: 1px solid var(--panel-border); }
+  .status-pill.FILLED, .status-pill.PARTIALLY_FILLED { color: var(--buy); border-color: var(--buy); }
+  .status-pill.CANCELLED, .status-pill.REJECTED, .status-pill.CANCEL_REJECTED { color: var(--sell); border-color: var(--sell); }
+
+  .empty { color: var(--text-muted); font-size: 13px; padding: 12px 0; }
+
+  footer { padding: 14px 28px; color: var(--text-muted); font-size: 12px; border-top: 1px solid var(--panel-border); }
+  footer code { font-family: var(--font-num); color: var(--text); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Order Matching Engine <span>/ live desk</span></h1>
+  <div class="header-controls">
+    <select id="symbolSelect"></select>
+    <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">connecting</span></div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2>place an order</h2>
+    <div class="side-toggle">
+      <button data-side="BUY" class="active" onclick="setSide('BUY')">Buy</button>
+      <button data-side="SELL" onclick="setSide('SELL')">Sell</button>
+    </div>
+    <div class="type-toggle">
+      <button data-type="LIMIT" class="active" onclick="setType('LIMIT')">Limit</button>
+      <button data-type="MARKET" onclick="setType('MARKET')">Market</button>
+    </div>
+    <label for="priceInput">Price</label>
+    <input type="number" id="priceInput" step="0.01" placeholder="0.00" />
+    <label for="qtyInput">Quantity</label>
+    <input type="number" id="qtyInput" step="0.0001" placeholder="0.0000" />
+    <button class="submit-btn" id="submitBtn" onclick="submitOrder()">Place order</button>
+    <div class="form-msg" id="formMsg"></div>
+  </section>
+
+  <section>
+    <h2>trade tape</h2>
+    <table>
+      <thead><tr><th>time</th><th class="num">price</th><th class="num">qty</th></tr></thead>
+      <tbody id="tradeTape"><tr><td class="empty" colspan="3">waiting for trades…</td></tr></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>my orders</h2>
+    <table>
+      <thead><tr><th>side</th><th class="num">filled</th><th>status</th></tr></thead>
+      <tbody id="myOrders"><tr><td class="empty" colspan="3">nothing submitted yet</td></tr></tbody>
+    </table>
+  </section>
+</main>
+
+<footer>
+  Ingestion API: <code id="ingestionUrlLabel"></code> &nbsp;·&nbsp; WebSocket feed is same-origin via the notification service.
+</footer>
+
+<script>
+  // Configurable: point this at wherever the ingestion service is reachable
+  // from the browser. Defaults to the docker-compose host port mapping.
+  const INGESTION_URL = window.location.protocol + '//' + window.location.hostname + ':8000';
+  document.getElementById('ingestionUrlLabel').textContent = INGESTION_URL;
+
+  const SYMBOLS = ['BTC-USD', 'ETH-USD', 'AAPL'];
+  const symbolSelect = document.getElementById('symbolSelect');
+  SYMBOLS.forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = s; opt.textContent = s;
+    symbolSelect.appendChild(opt);
+  });
+
+  let currentSide = 'BUY';
+  let currentType = 'LIMIT';
+  let ws = null;
+  const myOrderIds = new Set();
+  const myOrderRows = new Map();
+
+  function setSide(side) {
+    currentSide = side;
+    document.querySelectorAll('.side-toggle button').forEach(b => b.classList.toggle('active', b.dataset.side === side));
+  }
+
+  function setType(type) {
+    currentType = type;
+    document.querySelectorAll('.type-toggle button').forEach(b => b.classList.toggle('active', b.dataset.type === type));
+    document.getElementById('priceInput').disabled = (type === 'MARKET');
+  }
+
+  function connect(symbol) {
+    if (ws) ws.close();
+    document.getElementById('tradeTape').innerHTML = '<tr><td class="empty" colspan="3">waiting for trades…</td></tr>';
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    ws = new WebSocket(`${proto}//${window.location.host}/ws/${symbol}`);
+    ws.onopen = () => setStatus(true);
+    ws.onclose = () => { setStatus(false); setTimeout(() => connect(symbol), 2000); };
+    ws.onerror = () => setStatus(false);
+    ws.onmessage = (evt) => {
+      const msg = JSON.parse(evt.data);
+      if (msg.type === 'trade') renderTrade(msg.data);
+      if (msg.type === 'order_update') renderOrderUpdate(msg.data);
+    };
+  }
+
+  function setStatus(live) {
+    document.getElementById('statusDot').classList.toggle('live', live);
+    document.getElementById('statusText').textContent = live ? 'live' : 'reconnecting…';
+  }
+
+  function renderTrade(trade) {
+    const tbody = document.getElementById('tradeTape');
+    if (tbody.querySelector('.empty')) tbody.innerHTML = '';
+    const row = document.createElement('tr');
+    row.className = 'flash';
+    const time = new Date(trade.timestamp * 1000).toLocaleTimeString();
+    row.innerHTML = `<td>${time}</td><td class="num">${Number(trade.price).toFixed(2)}</td><td class="num">${Number(trade.quantity)}</td>`;
+    tbody.prepend(row);
+    while (tbody.rows.length > 25) tbody.deleteRow(-1);
+  }
+
+  function renderOrderUpdate(update) {
+    if (!myOrderIds.has(update.order_id)) return;
+    const tbody = document.getElementById('myOrders');
+    if (tbody.querySelector('.empty')) tbody.innerHTML = '';
+    let row = myOrderRows.get(update.order_id);
+    if (!row) {
+      row = document.createElement('tr');
+      myOrderRows.set(update.order_id, row);
+      tbody.prepend(row);
+    }
+    row.className = 'flash';
+    const side = myOrderRows.sideOf ? myOrderRows.sideOf(update.order_id) : '';
+    row.innerHTML = `<td><span class="side-badge ${row.dataset.side || ''}">${row.dataset.side || '—'}</span></td>` +
+      `<td class="num">${Number(update.filled_quantity)}</td>` +
+      `<td><span class="status-pill ${update.status}">${update.status.toLowerCase().replaceAll('_',' ')}</span></td>`;
+  }
+
+  async function submitOrder() {
+    const symbol = symbolSelect.value;
+    const qty = parseFloat(document.getElementById('qtyInput').value);
+    const price = document.getElementById('priceInput').value;
+    const msgEl = document.getElementById('formMsg');
+
+    if (!qty || qty <= 0) { msgEl.textContent = 'enter a quantity greater than 0'; return; }
+    if (currentType === 'LIMIT' && (!price || parseFloat(price) <= 0)) { msgEl.textContent = 'limit orders need a price'; return; }
+
+    const body = {
+      symbol, side: currentSide, order_type: currentType,
+      quantity: qty, price: currentType === 'LIMIT' ? parseFloat(price) : null,
+      client_id: 'demo-desk',
+    };
+
+    msgEl.textContent = 'submitting…';
+    try {
+      const resp = await fetch(`${INGESTION_URL}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json();
+      if (!resp.ok) { msgEl.textContent = data.detail || 'rejected'; return; }
+      myOrderIds.add(data.order_id);
+      const row = document.createElement('tr');
+      row.dataset.side = currentSide;
+      row.innerHTML = `<td><span class="side-badge ${currentSide}">${currentSide}</span></td><td class="num">0</td><td><span class="status-pill">pending</span></td>`;
+      myOrderRows.set(data.order_id, row);
+      const tbody = document.getElementById('myOrders');
+      if (tbody.querySelector('.empty')) tbody.innerHTML = '';
+      tbody.prepend(row);
+      msgEl.textContent = `order ${data.order_id.slice(0, 8)} accepted`;
+    } catch (err) {
+      msgEl.textContent = `couldn't reach ingestion service at ${INGESTION_URL} — is it running?`;
+    }
+  }
+
+  symbolSelect.addEventListener('change', () => connect(symbolSelect.value));
+  connect(symbolSelect.value);
+</script>
+</body>
+</html>

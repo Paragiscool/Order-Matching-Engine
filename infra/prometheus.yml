@@ -1,0 +1,19 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: "ingestion"
+    static_configs:
+      - targets: ["ingestion:8000"]
+
+  - job_name: "matching-engine"
+    static_configs:
+      - targets: ["matching-engine:8000"]
+
+  - job_name: "notification"
+    static_configs:
+      - targets: ["notification:8000"]
+
+  - job_name: "persistence"
+    static_configs:
+      - targets: ["persistence:8000"]

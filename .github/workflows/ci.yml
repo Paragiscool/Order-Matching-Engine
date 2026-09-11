@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  matching-engine-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run order book unit tests (stdlib only, no install needed)
+        run: python -m unittest discover -s services/matching_engine/tests -p "test_*.py" -v
+
+  ingestion-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install ingestion dependencies
+        run: pip install -r services/ingestion/requirements.txt
+      - name: Run validation tests
+        run: python -m unittest discover -s services/ingestion/tests -p "test_*.py" -v
+
+  build-images:
+    runs-on: ubuntu-latest
+    needs: [matching-engine-tests, ingestion-tests]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build all service images
+        run: docker compose build
+
+  # Stretch goal (see PLAN.md Week 6): add a job here that runs
+  # docker compose up -d, waits for health checks, and runs an end-to-end
+  # integration test against the real stack — e.g. with Testcontainers or a
+  # plain httpx script hitting the running services in this CI job.
