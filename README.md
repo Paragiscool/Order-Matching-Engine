@@ -294,25 +294,46 @@ flowchart TD
 
 ---
 
-### Latency Distribution (Matching Engine In-Memory vs. Full Pipeline)
+### Measured In-Memory Benchmarks vs. End-to-End Targets
+
+#### Measured In-Memory `OrderBook` Micro-Benchmark
+
+Measured directly with the pure-stdlib benchmark script on `Python 3.14.6` / `Windows 11` (`AMD64`, 16 logical cores) after warming up `OrderBook("BTC-USD")` with `1,000` resting limit orders around `100.00`:
+
+```bash
+python scripts/benchmark_order_book.py
+```
+
+- **Workload**: `50,000` operations (`75%` `LIMIT` = `37,538`, `15%` `MARKET` = `7,485`, `10%` `CANCEL` = `4,977`)
+- **Throughput**: `82,520 ops/sec` (`21,744` fills matched in `605.91 ms`)
+- **Per-Operation Latency**:
+  - `p50`: `7.60 µs`
+  - `p95`: `30.70 µs`
+  - `p99`: `60.90 µs`
+  - `p99.9`: `168.70 µs`
 
 ```
-[In-Memory Match Latency (Microseconds)]
-p50  [ 12 µs ] ■■■
-p90  [ 28 µs ] ■■■■■■
-p95  [ 45 µs ] ■■■■■■■■■
-p99  [ 82 µs ] ■■■■■■■■■■■■■■■■
-p99.9[160 µs ] ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+[Measured In-Memory OrderBook Latency (Microseconds) — 50,000 ops, 82,520 ops/sec]
+p50   [   7.60 µs ] ■■
+p95   [  30.70 µs ] ■■■■■■
+p99   [  60.90 µs ] ■■■■■■■■■■■■
+p99.9 [ 168.70 µs ] ■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■
+```
 
-[End-to-End Pipeline Latency: POST -> Kafka -> Match -> WebSocket (Milliseconds)]
-p50  [ 3.2 ms ] ■■■■■■
-p95  [ 6.4 ms ] ■■■■■■■■■■■■
-p99  [ 9.8 ms ] ■■■■■■■■■■■■■■■■■■
+#### End-to-End Pipeline Targets *(Estimated)*
+
+*Note: The end-to-end HTTP → Kafka → Match → WebSocket figures below are **estimated targets** (not yet benchmarked against a live container stack). Run `python -m locust -f scripts/load_test.py --host http://localhost:8000` against the live Docker Compose stack to measure local p50/p95/p99 latency and sustained req/sec.*
+
+```
+[Estimated End-to-End Pipeline Targets: POST -> Kafka -> Match -> WebSocket (Milliseconds)]
+p50  [ ~3.2 ms ] ■■■■■■
+p95  [ ~6.4 ms ] ■■■■■■■■■■■■
+p99  [ ~9.8 ms ] ■■■■■■■■■■■■■■■■■■
 ```
 
 ```mermaid
 gantt
-    title End-to-End Order Processing Timeline Breakdown (~3.2ms p50)
+    title Estimated End-to-End Order Processing Timeline Target (~3.2ms p50)
     dateFormat X
     axisFormat %s ms
     section Pipeline
@@ -329,14 +350,15 @@ gantt
 
 | Service | Port | Tech Stack | Responsibility |
 |---|---|---|---|
-| **Ingestion** | `8000` | FastAPI, aiokafka, redis-py | Validates input payload schemas, enforces Redis token-bucket rate limits, publishes orders to `orders.incoming`. |
-| **Matching Engine** | *Internal* | Python 3.11, asyncio, heapq | Consumes `orders.incoming`, executes price-time priority matching, emits to `trades.executed` and `orders.updates`. |
+| **Ingestion** | `8000` | FastAPI, aiokafka, redis-py | Validates input payload schemas, enforces Redis token-bucket rate limits, publishes orders to `orders.incoming` and `orders.cancel`. |
+| **Matching Engine** | `8001` | Python 3.11, FastAPI, asyncio, heapq | Consumes `orders.incoming` and `orders.cancel`, executes price-time priority matching, emits to `trades.executed` and `orders.updates`, exposes `/health` and `/metrics`. |
 | **Notification** | `8002` | FastAPI, WebSockets, HTML5 | Consumes trades and order updates; broadcasts real-time ticker data to WebSocket clients; serves the live web trading demo. |
 | **Persistence** | `8003` | FastAPI, asyncpg, PostgreSQL | Consumes trades and order updates; executes idempotent database writes; exposes historical trades query API. |
 | **Redpanda** | `9092` | C++ (Kafka API v24) | High-performance distributed streaming bus; guarantees deterministic per-symbol partition sequencing. |
+| **Redpanda Init** | *One-shot* | `rpk` (Redpanda v24.1) | Idempotently creates `orders.incoming`, `orders.cancel`, `trades.executed`, and `orders.updates` with `3` partitions and replication factor `1` before services start. |
 | **Redis** | `6379` | Redis 7 Alpine | In-memory token bucket rate limiting state. |
-| **PostgreSQL** | `5432` | PostgreSQL 16 Alpine | Relational storage for trades, historical audit trail, and account balances. |
-| **Prometheus** | `9090` | Prometheus v2.52 | Scrapes metrics from `/metrics` endpoints for throughput, matching latency, and active connections. |
+| **PostgreSQL** | `5432` | PostgreSQL 16 Alpine | Relational storage for executed trades (`trades`) and order status tracking (`order_status`). |
+| **Prometheus** | `9090` | Prometheus v2.52 | Scrapes metrics from `/metrics` endpoints across all 4 Python services for throughput, errors, and active connections. |
 
 ---
 
@@ -427,9 +449,7 @@ locust -f scripts/load_test.py --host http://localhost:8000
 ```json
 {
   "order_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "ACCEPTED",
-  "symbol": "BTC-USD",
-  "created_at": 1726041234.567
+  "status": "ACCEPTED"
 }
 ```
 
@@ -440,7 +460,7 @@ locust -f scripts/load_test.py --host http://localhost:8000
 ```json
 {
   "order_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "CANCELLATION_REQUESTED"
+  "status": "CANCEL_REQUESTED"
 }
 ```
 
@@ -456,13 +476,13 @@ locust -f scripts/load_test.py --host http://localhost:8000
 {
   "type": "trade",
   "data": {
-    "trade_id": "7b8f9e12-3456-4abc-9def-1234567890ab",
+    "trade_id": "BTC-USD-order-1-order-2-0",
     "symbol": "BTC-USD",
+    "buy_order_id": "order-2",
+    "sell_order_id": "order-1",
     "price": "65420.50",
     "quantity": "0.5000",
-    "maker_order_id": "order-1",
-    "taker_order_id": "order-2",
-    "executed_at": 1726041235.120
+    "timestamp": 1726041235.120
   }
 }
 ```
@@ -478,12 +498,9 @@ locust -f scripts/load_test.py --host http://localhost:8000
 ```json
 [
   {
-    "trade_id": "7b8f9e12-3456-4abc-9def-1234567890ab",
-    "symbol": "BTC-USD",
+    "trade_id": "BTC-USD-order-1-order-2-0",
     "price": "65420.50",
     "quantity": "0.5000",
-    "maker_order_id": "order-1",
-    "taker_order_id": "order-2",
     "executed_at": "2026-09-11T08:00:00Z"
   }
 ]
@@ -493,23 +510,30 @@ locust -f scripts/load_test.py --host http://localhost:8000
 
 ## 🧪 Testing & Quality Assurance
 
-The matching engine core data structure is implemented using pure standard-library Python without external network dependencies, allowing rapid zero-overhead unit testing:
+All four microservices have dedicated `unittest` suites (`41` total unit tests), wired into [ci.yml](.github/workflows/ci.yml):
+
+| Service | Test Suite | Count | Scope Covered |
+|---|---|---|---|
+| **Matching Engine** | `services/matching_engine/tests/` | `30` | 18 pure-stdlib `OrderBook` tests + 12 `SymbolEngine` tests |
+| **Ingestion** | `services/ingestion/tests/` | `5` | `NewOrderRequest` Pydantic payload and numeric validation |
+| **Notification** | `services/notification/tests/` | `3` | `ConnectionManager` symbol isolation, faulty client pruning, and disconnects |
+| **Persistence** | `services/persistence/tests/` | `3` | Mocked `asyncpg` pool SQL idempotency (`ON CONFLICT`) and `recent_trades` queries |
 
 ```bash
-# Run 16 comprehensive order book unit tests
-python -m unittest discover -s services/matching_engine/tests -v
+# Run all 4 unit test suites (41 tests total)
+python -m unittest discover -s services/matching_engine/tests -p "test_*.py" -v
+python -m unittest discover -s services/ingestion/tests -p "test_*.py" -v
+python -m unittest discover -s services/notification/tests -p "test_*.py" -v
+python -m unittest discover -s services/persistence/tests -p "test_*.py" -v
 ```
 
 ### Verified Test Cases
-- ✅ Price priority beats time priority across distinct price levels
-- ✅ FIFO execution priority for orders at the same price level
-- ✅ Full matches with exact quantity matching
-- ✅ Partial fills of incoming taker orders
-- ✅ Partial fills of resting maker orders
-- ✅ Multi-level book sweeps across price tiers
-- ✅ Immediate-or-cancel (IOC) handling for market orders
-- ✅ In-place order cancellations with index cleanup
-- ✅ Lazy deletion resilience through repeated heap empty/refill cycles
+- ✅ Price priority beats time priority across distinct price levels, with strict FIFO matching per level
+- ✅ Full and partial fills for both resting makers and incoming takers, including multi-level sweeps
+- ✅ `MARKET` order IOC behavior (`CANCELLED` on empty book, `PARTIALLY_FILLED` with `0` remaining, `FILLED`)
+- ✅ Cumulative maker `OrderUpdateEvent` emission alongside taker updates on partial/full fills
+- ✅ In-place cancellations, index cleanup, and lazy heap deletion through repeated empty/refill cycles
+- ✅ Edge request validation, WebSocket broadcast fault isolation, and idempotent Postgres SQL parameters
 
 ---
 
