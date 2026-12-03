@@ -50,6 +50,7 @@ class SymbolEngine:
             )
             return [], [rejected]
 
+        now = time.time()
         trades = [
             TradeEvent(
                 trade_id=f"{event.symbol}-{fill.maker_order_id}-{fill.taker_order_id}-{i}",
@@ -58,26 +59,44 @@ class SymbolEngine:
                 quantity=fill.quantity,
                 buy_order_id=event.order_id if event.side.value == "BUY" else fill.maker_order_id,
                 sell_order_id=fill.maker_order_id if event.side.value == "BUY" else event.order_id,
-                timestamp=time.time(),
+                timestamp=now,
             )
             for i, fill in enumerate(result.fills)
         ]
 
-        filled_qty = event.quantity - (result.remaining_quantity if result.rested else Decimal("0"))
-        if result.rested:
-            status = "PARTIALLY_FILLED" if filled_qty > 0 else "OPEN"
+        filled_qty = sum((f.quantity for f in result.fills), Decimal("0"))
+        remaining_qty = result.remaining_quantity
+        if filled_qty == event.quantity:
+            status = "FILLED"
+        elif filled_qty > Decimal("0"):
+            status = "PARTIALLY_FILLED"
+        elif result.rested:
+            status = "OPEN"
         else:
-            status = "FILLED" if filled_qty == event.quantity else "PARTIALLY_FILLED"
+            status = "CANCELLED"
 
-        update = OrderUpdateEvent(
-            order_id=event.order_id,
-            symbol=event.symbol,
-            status=status,
-            filled_quantity=filled_qty,
-            remaining_quantity=result.remaining_quantity,
-            timestamp=time.time(),
-        )
-        return trades, [update]
+        updates = [
+            OrderUpdateEvent(
+                order_id=event.order_id,
+                symbol=event.symbol,
+                status=status,
+                filled_quantity=filled_qty,
+                remaining_quantity=remaining_qty,
+                timestamp=now,
+            )
+        ]
+        for fill in result.fills:
+            updates.append(
+                OrderUpdateEvent(
+                    order_id=fill.maker_order_id,
+                    symbol=event.symbol,
+                    status="FILLED" if fill.maker_remaining_quantity == Decimal("0") else "PARTIALLY_FILLED",
+                    filled_quantity=fill.maker_filled_quantity,
+                    remaining_quantity=fill.maker_remaining_quantity,
+                    timestamp=now,
+                )
+            )
+        return trades, updates
 
     def handle_cancel(self, event: CancelOrderEvent) -> List[OrderUpdateEvent]:
         book = self._book_for(event.symbol)

@@ -54,6 +54,7 @@ class RestingOrder:
     side: Side
     price: Decimal
     quantity: Decimal  # remaining, unfilled quantity
+    original_quantity: Decimal  # initial quantity submitted to the book
     timestamp: float
     seq: int  # monotonically increasing tie-breaker (insertion order)
 
@@ -67,6 +68,8 @@ class Fill:
     price: Decimal  # always the resting maker order's price
     quantity: Decimal
     maker_side: Side
+    maker_filled_quantity: Decimal = Decimal("0")
+    maker_remaining_quantity: Decimal = Decimal("0")
 
 
 @dataclass
@@ -151,7 +154,7 @@ class OrderBook:
 
         rested = False
         if remaining > 0 and order_type is OrderType.LIMIT:
-            self._rest(order_id, side, price, remaining, timestamp)
+            self._rest(order_id, side, price, remaining, quantity, timestamp)
             rested = True
         # Market orders never rest: any unfilled remainder is dropped
         # (documented IOC — immediate-or-cancel — behaviour).
@@ -176,6 +179,8 @@ class OrderBook:
         while remaining > 0 and queue:
             maker = queue[0]
             fill_qty = min(remaining, maker.quantity)
+            maker.quantity -= fill_qty
+            remaining -= fill_qty
             fills.append(
                 Fill(
                     maker_order_id=maker.order_id,
@@ -183,10 +188,10 @@ class OrderBook:
                     price=level_price,
                     quantity=fill_qty,
                     maker_side=maker.side,
+                    maker_filled_quantity=maker.original_quantity - maker.quantity,
+                    maker_remaining_quantity=maker.quantity,
                 )
             )
-            maker.quantity -= fill_qty
-            remaining -= fill_qty
             if maker.quantity == 0:
                 queue.popleft()
                 del self._index[maker.order_id]
@@ -194,8 +199,16 @@ class OrderBook:
             del book[level_price]
         return remaining
 
-    def _rest(self, order_id: str, side: Side, price: Decimal, quantity: Decimal, timestamp: float):
-        order = RestingOrder(order_id, side, price, quantity, timestamp, next(self._seq))
+    def _rest(
+        self,
+        order_id: str,
+        side: Side,
+        price: Decimal,
+        quantity: Decimal,
+        original_quantity: Decimal,
+        timestamp: float,
+    ):
+        order = RestingOrder(order_id, side, price, quantity, original_quantity, timestamp, next(self._seq))
         book = self._bids if side is Side.BUY else self._asks
         heap = self._bid_heap if side is Side.BUY else self._ask_heap
         if price not in book:

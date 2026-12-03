@@ -1,10 +1,7 @@
 version: "3.9"
 
-# NOTE: this file was written and syntax-checked in a sandboxed dev
-# environment with no network/Docker access, so it has NOT been run against
-# real containers. Treat first `docker compose up` as a debugging session —
-# check `docker compose logs redpanda` first if things don't come up cleanly;
-# exact Redpanda CLI flags can drift slightly between versions.
+# NOTE: Compose syntax is validated with `docker compose config --quiet`.
+# Live container startup has not yet been executed against a running Docker daemon.
 
 services:
   redpanda:
@@ -25,6 +22,23 @@ services:
       interval: 5s
       timeout: 5s
       retries: 15
+
+  redpanda-init:
+    image: redpandadata/redpanda:v24.1.9
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        EXISTING=$$(rpk topic list -X brokers=redpanda:9092)
+        for topic in orders.incoming orders.cancel trades.executed orders.updates; do
+          if printf '%s\n' "$$EXISTING" | awk '{print $$1}' | grep -qx "$$topic"; then
+            echo "Topic $$topic already exists"
+          else
+            rpk topic create "$$topic" -p 3 -r 1 -X brokers=redpanda:9092
+          fi
+        done
 
   redis:
     image: redis:7-alpine
@@ -68,6 +82,8 @@ services:
     depends_on:
       redpanda:
         condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -82,6 +98,8 @@ services:
     depends_on:
       redpanda:
         condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
 
   notification:
     build:
@@ -94,6 +112,8 @@ services:
     depends_on:
       redpanda:
         condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
 
   persistence:
     build:
@@ -107,6 +127,8 @@ services:
     depends_on:
       redpanda:
         condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
 

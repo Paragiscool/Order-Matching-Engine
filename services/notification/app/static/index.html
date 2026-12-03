@@ -303,8 +303,8 @@
       tbody.prepend(row);
     }
     row.className = 'flash';
-    const side = myOrderRows.sideOf ? myOrderRows.sideOf(update.order_id) : '';
-    row.innerHTML = `<td><span class="side-badge ${row.dataset.side || ''}">${row.dataset.side || '—'}</span></td>` +
+    const side = row.dataset.side || '';
+    row.innerHTML = `<td><span class="side-badge ${side}">${side || '—'}</span></td>` +
       `<td class="num">${Number(update.filled_quantity)}</td>` +
       `<td><span class="status-pill ${update.status}">${update.status.toLowerCase().replaceAll('_',' ')}</span></td>`;
   }

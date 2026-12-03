@@ -101,7 +101,7 @@ async def submit_order(req: NewOrderRequest, request: Request):
     return OrderAck(order_id=order_id, status="ACCEPTED")
 
 
-@app.delete("/orders/{order_id}", response_model=CancelAck)
+@app.delete("/orders/{order_id}", response_model=CancelAck, status_code=202)
 async def cancel_order(order_id: str, symbol: str):
     if symbol not in settings.symbols:
         raise HTTPException(status_code=400, detail=f"unsupported symbol: {symbol}")

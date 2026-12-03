@@ -126,6 +126,35 @@ class TestOrderBookBasics(unittest.TestCase):
         result = self.book.submit("b2", Side.BUY, OrderType.LIMIT, Decimal("3"), 4.0, price=Decimal("100"))
         self.assertEqual(result.fills[0].maker_order_id, "s2")
 
+    def test_fill_tracks_maker_quantities_across_multiple_takers(self):
+        self.book.submit("s1", Side.SELL, OrderType.LIMIT, Decimal("10"), 1.0, price=Decimal("100"))
+
+        r1 = self.book.submit("b1", Side.BUY, OrderType.LIMIT, Decimal("3"), 2.0, price=Decimal("100"))
+        self.assertEqual(len(r1.fills), 1)
+        self.assertEqual(r1.fills[0].maker_filled_quantity, Decimal("3"))
+        self.assertEqual(r1.fills[0].maker_remaining_quantity, Decimal("7"))
+
+        r2 = self.book.submit("b2", Side.BUY, OrderType.LIMIT, Decimal("4"), 3.0, price=Decimal("100"))
+        self.assertEqual(len(r2.fills), 1)
+        self.assertEqual(r2.fills[0].maker_filled_quantity, Decimal("7"))
+        self.assertEqual(r2.fills[0].maker_remaining_quantity, Decimal("3"))
+
+    def test_fill_preserves_original_quantity_after_partial_entry_rest(self):
+        self.book.submit("s1", Side.SELL, OrderType.LIMIT, Decimal("4"), 1.0, price=Decimal("100"))
+        entry = self.book.submit("b1", Side.BUY, OrderType.LIMIT, Decimal("10"), 2.0, price=Decimal("100"))
+        self.assertTrue(entry.rested)
+        self.assertEqual(entry.remaining_quantity, Decimal("6"))
+
+        r1 = self.book.submit("s2", Side.SELL, OrderType.LIMIT, Decimal("3"), 3.0, price=Decimal("100"))
+        self.assertEqual(r1.fills[0].maker_order_id, "b1")
+        self.assertEqual(r1.fills[0].maker_filled_quantity, Decimal("7"))
+        self.assertEqual(r1.fills[0].maker_remaining_quantity, Decimal("3"))
+
+        r2 = self.book.submit("s3", Side.SELL, OrderType.LIMIT, Decimal("3"), 4.0, price=Decimal("100"))
+        self.assertEqual(r2.fills[0].maker_order_id, "b1")
+        self.assertEqual(r2.fills[0].maker_filled_quantity, Decimal("10"))
+        self.assertEqual(r2.fills[0].maker_remaining_quantity, Decimal("0"))
+
 
 if __name__ == "__main__":
     unittest.main()
